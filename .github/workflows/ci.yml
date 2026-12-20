@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+    branches:
+      - '**'
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend tests (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Detect backend test suite
+        id: backend
+        run: |
+          if [ -f backend/api/requirements.txt ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Backend not present on this branch yet; test steps will be skipped."
+          fi
+
+      - name: Set up Python
+        if: steps.backend.outputs.available == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/api/requirements.txt
+
+      - name: Install dependencies
+        if: steps.backend.outputs.available == 'true'
+        working-directory: backend/api
+        run: python -m pip install -r requirements.txt
+
+      - name: Compile backend
+        if: steps.backend.outputs.available == 'true'
+        working-directory: backend/api
+        run: python -m compileall -q app
+
+      - name: Run tests
+        if: steps.backend.outputs.available == 'true'
+        working-directory: backend/api
+        run: python -m pytest -q tests
