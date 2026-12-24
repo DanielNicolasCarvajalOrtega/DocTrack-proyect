@@ -1,0 +1,45 @@
+# Dependabot abre Pull Requests automáticos cuando hay versiones nuevas
+# (o correcciones de seguridad) de tus dependencias.
+# Este archivo va en .github/dependabot.yml (NO dentro de workflows/).
+version: 2
+
+updates:
+  # Paquetes de Python (backend/api/requirements.txt)
+  - package-ecosystem: pip
+    directory: /backend/api
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Santiago
+    open-pull-requests-limit: 5
+    labels: [dependencias]
+    groups:
+      # Agrupa las subidas menores y parches en UN solo PR por semana,
+      # en vez de uno por cada paquete (tienes más de 100 fijados).
+      python-menores-y-parches:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # Versiones de las acciones usadas en .github/workflows
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Santiago
+    labels: [dependencias]
+    groups:
+      acciones:
+        patterns: ["*"]
+
+  # Imagen base del Dockerfile (python:3.11-alpine)
+  - package-ecosystem: docker
+    directory: /backend/api
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Santiago
+    labels: [dependencias]
