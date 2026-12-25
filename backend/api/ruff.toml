@@ -1,0 +1,13 @@
+# Configuración de ruff, el linter que usa el CI. Se coloca en backend/api/.
+# Documentación de las reglas: https://docs.astral.sh/ruff/rules/
+target-version = "py311"
+extend-exclude = ["alembic", "venv", ".pytest_cache"]
+
+[lint]
+# Base obligatoria: solo errores que rompen el código.
+#   E9   -> errores de sintaxis
+#   F63  -> comparaciones mal escritas (ej. "is" con un literal)
+#   F7   -> sentencias inválidas (return fuera de función, etc.)
+#   F82  -> nombres que no existen (variables/imports sin definir)
+# Cuando quieras exigir más, agrega "F" (imports/variables sin usar) o "I" (orden de imports).
+select = ["E9", "F63", "F7", "F82"]

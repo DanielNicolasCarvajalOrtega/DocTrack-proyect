@@ -1,0 +1,129 @@
+# ---------------------------------------------------------------------------
+# Detección de conflictos de merge.
+#
+# Por qué existe: GitHub NO ejecuta el CI normal en un PR que tiene conflictos,
+# así que ese PR queda "en silencio". Este workflow lo hace visible:
+#
+#   A) prs-con-conflicto : revisa los PRs abiertos; si alguno tiene conflictos,
+#                          le pone la etiqueta "conflicto" y deja un comentario.
+#                          Corre al abrir/actualizar un PR y cuando entra algo a main
+#                          (un merge a main puede dejar en conflicto a otros PRs).
+#   B) ramas-vs-main     : simula un merge de CADA rama del repo contra main y
+#                          lista los archivos en conflicto, aunque no haya PR.
+#                          Corre de lunes a viernes y a mano.
+# ---------------------------------------------------------------------------
+name: Conflictos entre ramas
+
+on:
+  # pull_request_target corre el código de main (no el del PR) y por eso puede
+  # escribir etiquetas/comentarios de forma segura. Este workflow NO descarga
+  # ni ejecuta el código del PR.
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 12 * * 1-5" # 12:00 UTC (08:00-09:00 en Chile), lunes a viernes
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "Rama contra la que se compara"
+        default: main
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: conflictos
+  cancel-in-progress: false
+
+jobs:
+  prs-con-conflicto:
+    name: PRs con conflictos
+    if: github.event_name == 'pull_request_target' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const LABEL = 'conflicto';
+            const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+            // Crea la etiqueta si todavía no existe.
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: LABEL });
+            } catch (e) {
+              await github.rest.issues.createLabel({
+                owner, repo, name: LABEL, color: 'd73a4a',
+                description: 'El PR tiene conflictos con su rama base',
+              });
+            }
+
+            const prs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100,
+            });
+
+            const prActual = context.payload.pull_request?.number;
+            const conflictivos = [];
+
+            for (const p of prs) {
+              // GitHub calcula "mergeable" en segundo plano: puede venir null al principio.
+              let pr = (await github.rest.pulls.get({ owner, repo, pull_number: p.number })).data;
+              for (let i = 0; i < 6 && pr.mergeable === null; i++) {
+                await esperar(5000);
+                pr = (await github.rest.pulls.get({ owner, repo, pull_number: p.number })).data;
+              }
+
+              const tieneEtiqueta = pr.labels.some((l) => l.name === LABEL);
+
+              if (pr.mergeable === false) {
+                conflictivos.push(pr);
+                if (!tieneEtiqueta) {
+                  await github.rest.issues.addLabels({ owner, repo, issue_number: pr.number, labels: [LABEL] });
+                  await github.rest.issues.createComment({
+                    owner, repo, issue_number: pr.number,
+                    body: `⚠️ Este PR tiene **conflictos** con \`${pr.base.ref}\`.\n\n` +
+                          `Para resolverlos en tu computador:\n` +
+                          '```bash\n' +
+                          `git checkout ${pr.head.ref}\n` +
+                          `git pull origin ${pr.base.ref}\n` +
+                          '# arregla los archivos marcados con <<<<<<<<, luego:\n' +
+                          'git add . && git commit && git push\n' +
+                          '```',
+                  });
+                }
+                core.warning(`PR #${pr.number} (${pr.head.ref}) tiene conflictos con ${pr.base.ref}`, { title: 'Conflicto' });
+              } else if (pr.mergeable === true && tieneEtiqueta) {
+                // Ya se resolvió: quitamos la etiqueta.
+                await github.rest.issues.removeLabel({ owner, repo, issue_number: pr.number, name: LABEL });
+              }
+            }
+
+            await core.summary
+              .addHeading('Estado de conflictos en PRs abiertos')
+              .addRaw(conflictivos.length === 0
+                ? '✅ Ningún PR abierto tiene conflictos.'
+                : conflictivos.map((p) => `- ❌ #${p.number} \`${p.head.ref}\` → \`${p.base.ref}\``).join('\n'))
+              .write();
+
+            // Si este workflow corre por un PR específico y ese PR tiene conflictos,
+            // marcamos el check en rojo para que se vea en la pantalla del PR.
+            if (prActual && conflictivos.some((p) => p.number === prActual)) {
+              core.setFailed(`Este PR tiene conflictos con la rama base. Resuélvelos para poder fusionarlo.`);
+            }
+
+  ramas-vs-main:
+    name: Todas las ramas vs main
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # historial completo, necesario para simular los merges
+
+      - name: Simular merge de cada rama
+        run: bash .github/scripts/check_branch_conflicts.sh "${{ inputs.base || 'main' }}"

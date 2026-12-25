@@ -1,0 +1,121 @@
+# ---------------------------------------------------------------------------
+# CI de DocTrack: se ejecuta en cada Pull Request hacia main y en cada push a main.
+# Qué revisa:
+#   1) lint   -> errores graves de código con ruff (sintaxis, nombres sin definir)
+#   2) tests  -> el código compila, la app se puede importar y pasan los tests
+# Está pensado para ir endureciéndose con el tiempo (ver comentarios "TODO").
+# ---------------------------------------------------------------------------
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: # permite lanzarlo a mano desde la pestaña Actions
+
+# Si subes un commit nuevo mientras corre uno anterior, cancela el viejo.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Permisos mínimos: solo lectura del código.
+permissions:
+  contents: read
+
+# Todos los comandos "run" se ejecutan dentro de backend/api.
+defaults:
+  run:
+    working-directory: backend/api
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detectar backend
+        id: backend
+        working-directory: .
+        run: |
+          if [ -f backend/api/requirements.txt ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.backend.outputs.available == 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Instalar ruff
+        if: steps.backend.outputs.available == 'true'
+        run: pip install ruff
+
+      # Bloqueante: las reglas están en backend/api/ruff.toml
+      - name: Errores graves (bloquea el PR)
+        if: steps.backend.outputs.available == 'true'
+        run: ruff check . --output-format=github
+
+      # Informativo: imports sin usar, variables sin usar, etc. No bloquea.
+      # TODO: cuando limpies estos avisos, borra "--exit-zero" y agrega "F" a ruff.toml.
+      - name: Limpieza sugerida (solo informa)
+        if: steps.backend.outputs.available == 'true'
+        run: ruff check . --select F --exit-zero --output-format=github
+
+  tests:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # El Dockerfile usa 3.11 y el README pide 3.12: probamos ambas.
+        python-version: ["3.11", "3.12"]
+
+    # Variables falsas solo para CI. Los tests usan mocks y NO se conectan a la base.
+    env:
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci_db
+      SECRET_KEY: clave-solo-para-ci-no-usar-en-produccion
+      ALGORITHM: HS256
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detectar backend
+        id: backend
+        working-directory: .
+        run: |
+          if [ -f backend/api/requirements.txt ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.backend.outputs.available == 'true'
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: backend/api/requirements.txt
+
+      - name: Instalar dependencias
+        if: steps.backend.outputs.available == 'true'
+        run: pip install -r requirements.txt
+
+      - name: Comprobar que todo el código compila
+        if: steps.backend.outputs.available == 'true'
+        run: python -m compileall -q app tests conftest.py
+
+      - name: Comprobar que la app arranca (import)
+        if: steps.backend.outputs.available == 'true'
+        run: python -c "from app.main import app; print('La app se importa correctamente')"
+
+      # TODO: hoy hay tests fallando de antes (22 fallos al escribir este archivo).
+      # Mientras los arreglas, este paso solo avisa. Cuando estén en verde,
+      # borra la línea "continue-on-error" y el CI pasará a bloquear los PR.
+      - name: Ejecutar tests
+        if: steps.backend.outputs.available == 'true'
+        continue-on-error: true
+        run: python -m pytest -ra --tb=short
