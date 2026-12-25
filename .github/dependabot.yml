@@ -33,13 +33,3 @@ updates:
     groups:
       acciones:
         patterns: ["*"]
-
-  # Imagen base del Dockerfile (python:3.11-alpine)
-  - package-ecosystem: docker
-    directory: /backend/api
-    schedule:
-      interval: weekly
-      day: monday
-      time: "09:00"
-      timezone: America/Santiago
-    labels: [dependencias]

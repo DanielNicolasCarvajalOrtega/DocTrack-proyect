@@ -29,6 +29,7 @@ permissions:
 jobs:
   codeql:
     name: CodeQL (código Python)
+    if: hashFiles('**/*.py') != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
